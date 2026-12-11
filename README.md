@@ -4,57 +4,66 @@
 
 **Preface:** This is a fork of `https://github.com/shurcooL/graphql` with extended features (subscription client, named operation)
 
-The subscription client follows Apollo client specification https://github.com/apollographql/subscriptions-transport-ws/blob/master/PROTOCOL.md, using WebSocket protocol with https://github.com/nhooyr/websocket, a minimal and idiomatic WebSocket library for Go.
+The subscription client follows Apollo client specification https://github.com/apollographql/subscriptions-transport-ws/blob/master/PROTOCOL.md, using WebSocket protocol with https://github.com/coder/websocket, a minimal and idiomatic WebSocket library for Go.
 
 Package `graphql` provides a GraphQL client implementation.
-
-For more information, see package [`github.com/shurcooL/githubv4`](https://github.com/shurcooL/githubv4), which is a specialized version targeting GitHub GraphQL API v4. That package is driving the feature development.
 
 **Note**: Before v0.8.0, `QueryRaw`, `MutateRaw`, and `Subscribe` methods return `*json.RawMessage`. This output type is redundant to be decoded. From v0.8.0, the output type is changed to `[]byte`.
 
 - [go-graphql-client](#go-graphql-client)
-  - [Installation](#installation)
-  - [Usage](#usage)
-    - [Authentication](#authentication)
-    - [Simple Query](#simple-query)
-    - [Arguments and Variables](#arguments-and-variables)
-    - [Custom scalar tag](#custom-scalar-tag)
-    - [Skip GraphQL field](#skip-graphql-field)
-    - [Inline Fragments](#inline-fragments)
-    - [Specify GraphQL type name](#specify-graphql-type-name)
-    - [Mutations](#mutations)
-      - [Mutations Without Fields](#mutations-without-fields)
-    - [Subscription](#subscription)
-      - [Usage](#usage-1)
-      - [Subscribe](#subscribe)
-      - [Stop the subscription](#stop-the-subscription)
-      - [Authentication](#authentication-1)
-      - [Options](#options)
-      - [Subscription Protocols](#subscription-protocols)
-      - [Handle connection error](#handle-connection-error)
-      - [Events](#events)
-      - [Custom HTTP Client](#custom-http-client)
-      - [Custom WebSocket client](#custom-websocket-client)
-    - [Options](#options-1)
-    - [Execute pre-built query](#execute-pre-built-query)
-    - [With operation name (deprecated)](#with-operation-name-deprecated)
-    - [Raw bytes response](#raw-bytes-response)
-    - [Multiple mutations with ordered map](#multiple-mutations-with-ordered-map)
-    - [Debugging and Unit test](#debugging-and-unit-test)
-  - [Directories](#directories)
-  - [References](#references)
-  - [License](#license)
+	- [Installation](#installation)
+	- [Usage](#usage)
+		- [Authentication](#authentication)
+			- [WithRequestModifier](#withrequestmodifier)
+			- [OAuth2](#oauth2)
+		- [Simple Query](#simple-query)
+		- [Arguments and Variables](#arguments-and-variables)
+		- [Custom scalar tag](#custom-scalar-tag)
+		- [Skip GraphQL field](#skip-graphql-field)
+		- [Inline Fragments](#inline-fragments)
+		- [Specify GraphQL type name](#specify-graphql-type-name)
+		- [Mutations](#mutations)
+			- [Mutations Without Fields](#mutations-without-fields)
+		- [Retry Options](#retry-options)
+		- [Subscription](#subscription)
+			- [Usage](#usage-1)
+			- [Subscribe](#subscribe)
+			- [Stop the subscription](#stop-the-subscription)
+			- [Authentication](#authentication-1)
+			- [Options](#options)
+			- [Subscription Protocols](#subscription-protocols)
+			- [Handle connection error](#handle-connection-error)
+				- [Connection Initialisation Timeout](#connection-initialisation-timeout)
+				- [WebSocket Connection Idle Timeout](#websocket-connection-idle-timeout)
+			- [Events](#events)
+			- [Custom HTTP Client](#custom-http-client)
+			- [Custom WebSocket client](#custom-websocket-client)
+		- [Options](#options-1)
+		- [Execute pre-built query](#execute-pre-built-query)
+		- [Get extensions from response](#get-extensions-from-response)
+		- [Get headers from response](#get-headers-from-response)
+		- [With operation name (deprecated)](#with-operation-name-deprecated)
+		- [Raw bytes response](#raw-bytes-response)
+		- [Multiple mutations with ordered map](#multiple-mutations-with-ordered-map)
+		- [Debugging and Unit test](#debugging-and-unit-test)
+	- [Directories](#directories)
+	- [References](#references)
+	- [License](#license)
 
 ## Installation
-
-`go-graphql-client` requires Go version 1.20 or later. For older Go versions:
-
-- **>= 1.16 < 1.20**: downgrade the library to version v0.9.x
-- **< 1.16**: downgrade the library version below v0.7.1.
 
 ```bash
 go get -u github.com/hasura/go-graphql-client
 ```
+
+`go-graphql-client` requires Go version 1.23 or later. For older Go versions:
+
+| Version   | Supported Go Versions |
+| --------- | --------------------- |
+| >= v0.16  | >= 1.23               |
+| < v0.16   | < 1.23                |
+| < v0.9.0  | < 1.20                |
+| <= v0.7.1 | < 1.16                |
 
 ## Usage
 
@@ -67,7 +76,22 @@ client := graphql.NewClient("https://example.com/graphql", nil)
 
 ### Authentication
 
-Some GraphQL servers may require authentication. The `graphql` package does not directly handle authentication. Instead, when creating a new client, you're expected to pass an `http.Client` that performs authentication. The easiest and recommended way to do this is to use the [`golang.org/x/oauth2`](https://golang.org/x/oauth2) package. You'll need an OAuth token with the right scopes. Then:
+Some GraphQL servers may require authentication. The `graphql` package does not directly handle authentication. Instead, when creating a new client, you're expected to pass an `http.Client` that performs authentication.
+
+#### WithRequestModifier
+
+Use `WithRequestModifier` method to inject headers into the request before sending to the GraphQL server.
+
+```go
+client := graphql.NewClient(endpoint, http.DefaultClient).
+  WithRequestModifier(func(r *http.Request) {
+	  r.Header.Set("Authorization", "random-token")
+  })
+```
+
+#### OAuth2
+
+The easiest and recommended way to do this is to use the [`golang.org/x/oauth2`](https://golang.org/x/oauth2) package. You'll need an OAuth token with the right scopes. Then:
 
 ```Go
 import "golang.org/x/oauth2"
@@ -469,6 +493,29 @@ fmt.Printf("Created a review: %s.\n", m.CreateReview)
 // Created a review: .
 ```
 
+### Retry Options
+
+Construct the client with the following options:
+
+```go
+client := graphql.NewClient("/graphql", http.DefaultClient,
+	// number of retries
+	graphql.WithRetry(3),
+	// base backoff interval. Optional, default 1 second.
+	// Prioritize the Retry-After header if it exists in the response.
+	graphql.WithRetryBaseDelay(time.Second),
+	// exponential rate. Optional, default 2.0
+	graphql.WithRetryExponentialRate(2),
+	// retry on http statuses. Optional, default: 429, 502, 503, 504
+	graphql.WithRetryHTTPStatus([]int{http.StatusServiceUnavailable}),
+	// if the http status is 200 but the graphql response is error, 
+	// use this option to check if the error is retryable.
+	graphql.WithRetryOnGraphQLError(func(errs graphql.Errors) bool {
+		return len(errs) == 1 && errs[0].Message == "Field 'user' is missing required arguments: login"
+	}),
+)
+```
+
 ### Subscription
 
 #### Usage
@@ -627,12 +674,55 @@ GraphQL servers can define custom WebSocket error codes in the 3000-4999 range. 
 ```go
 client := graphql.NewSubscriptionClient(serverEndpoint).
   OnError(func(sc *graphql.SubscriptionClient, err error) error {
-  	if strings.Contains(err.Error(), "invalid x-hasura-admin-secret/x-hasura-access-key") {
+  	if sc.IsUnauthorized(err) || strings.Contains(err.Error(), "invalid x-hasura-admin-secret/x-hasura-access-key") {
 			// exit the subscription client due to unauthorized error
   		return err
   	}
-		// otherwise ignore the error and the client continues to run
+
+		if sc.IsInternalConnectionError(err) {
+			return err
+		}
+
+		// otherwise ignore the error and the client will restart.
   	return nil
+  })
+```
+
+##### Connection Initialisation Timeout
+
+The connection initialisation timeout error happens when the subscription client emitted the `ConnectionInit` event but hasn't received any message for a long duration. The default timeout is a minute. You can adjust the timeout by calling the `WithConnectionInitialisationTimeout` method. This error is disabled if the timeout duration is `0`.
+
+```go
+client := graphql.NewSubscriptionClient(serverEndpoint).
+	WithConnectionInitialisationTimeout(2*time.Minute).
+  OnError(func(sc *graphql.SubscriptionClient, err error) error {
+  	if sc.IsConnectionInitialisationTimeout(err) {
+			// restart the client
+  		return nil
+  	}
+
+		// catch other errors...
+
+		return err
+  })
+```
+
+##### WebSocket Connection Idle Timeout
+
+This error happens if the websocket connection idle timeout duration is larger than `0` and the subscription client doesn't receive any message from the server, include keep-alive message for a long duration. The setting is disabled by default and can be configured by the `WithWebsocketConnectionIdleTimeout` method.
+
+```go
+client := graphql.NewSubscriptionClient(serverEndpoint).
+	WithWebsocketConnectionIdleTimeout(time.Minute).
+  OnError(func(sc *graphql.SubscriptionClient, err error) error {
+  	if sc.IsWebsocketConnectionIdleTimeout(err) {
+			// restart the client
+  		return nil
+  	}
+
+		// catch other errors...
+
+		return err
   })
 ```
 
@@ -672,7 +762,7 @@ client.WithWebSocketOptions(WebsocketOptions{
 
 #### Custom WebSocket client
 
-By default, the subscription client uses [nhooyr WebSocket client](https://github.com/nhooyr/websocket). If you need to customize the client or prefer using [Gorilla WebSocket](https://github.com/gorilla/websocket), let's follow the WebSocket interface and replace the constructor with `WithWebSocket` method:
+By default, the subscription client uses [coder WebSocket client](https://github.com/coder/websocket). If you need to customize the client or prefer using [Gorilla WebSocket](https://github.com/gorilla/websocket), let's follow the WebSocket interface and replace the constructor with `WithWebSocket` method:
 
 ```go
 // WebsocketHandler abstracts WebSocket connection functions
@@ -706,7 +796,7 @@ func newWebsocketConn(sc *SubscriptionClient) (WebsocketConn, error) {
 		return nil, err
 	}
 
-	// The default WebsocketHandler implementation using nhooyr's
+	// The default WebsocketHandler implementation using coder's
 	return &WebsocketHandler{
 		ctx:     sc.GetContext(),
 		Conn:    c,
@@ -735,10 +825,12 @@ type Option interface {
 client.Query(ctx context.Context, q interface{}, variables map[string]interface{}, options ...Option) error
 ```
 
-Currently, there are 3 option types:
+Currently, there are 4 option types:
+
 - `operation_name`
 - `operation_directive`
 - `bind_extensions`
+- `bind_response_headers`
 
 The operation name option is built-in because it is unique. We can use the option directly with `OperationName`.
 
@@ -863,6 +955,21 @@ if err != nil {
 fmt.Println("Extensions:", extensions)
 ```
 
+### Get headers from response
+
+Use the `BindResponseHeaders` option to bind headers from the response.
+
+```go
+headers := http.Header{}
+err := client.Query(context.TODO(), &q, map[string]any{}, graphql.BindResponseHeaders(&headers))
+if err != nil {
+  panic(err)
+}
+
+fmt.Println(headers.Get("content-type"))
+// application/json
+```
+
 ### With operation name (deprecated)
 
 ```Go
@@ -982,17 +1089,17 @@ Because the GraphQL query string is generated in runtime using reflection, it is
 
 ## Directories
 
-| Path                                                                                   | Synopsis                                                                                                        |
-| -------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| [example/graphqldev](https://godoc.org/github.com/shurcooL/graphql/example/graphqldev) | graphqldev is a test program currently being used for developing graphql package.                               |
+| Path                                                                                   | Synopsis                                                                                                         |
+| -------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| [example/graphqldev](https://godoc.org/github.com/shurcooL/graphql/example/graphqldev) | graphqldev is a test program currently being used for developing graphql package.                                |
 | [ident](https://godoc.org/github.com/shurcooL/graphql/ident)                           | Package ident provides functions for parsing and converting identifier names between various naming conventions. |
-| [internal/jsonutil](https://godoc.org/github.com/shurcooL/graphql/internal/jsonutil)   | Package jsonutil provides a function for decoding JSON into a GraphQL query data structure.                     |
+| [internal/jsonutil](https://godoc.org/github.com/shurcooL/graphql/internal/jsonutil)   | Package jsonutil provides a function for decoding JSON into a GraphQL query data structure.                      |
 
 ## References
 
 - https://github.com/shurcooL/graphql
 - https://github.com/apollographql/subscriptions-transport-ws/blob/master/PROTOCOL.md
-- https://github.com/nhooyr/websocket
+- https://github.com/coder/websocket
 
 ## License
 

@@ -34,7 +34,6 @@ func subscription_setupClients(port int) (*gql.Client, *gql.SubscriptionClient) 
 }
 
 func subscription_setupServer(port int) *http.Server {
-
 	// init graphQL schema
 	s, err := graphql.ParseSchema(schema, newResolver())
 	if err != nil {
@@ -101,12 +100,15 @@ func TestTransportWS_basicTest(t *testing.T) {
 		}
 
 		if sub.HelloSaid.Message != gql.String(msg) {
-			t.Fatalf("subscription message does not match. got: %s, want: %s", sub.HelloSaid.Message, msg)
+			t.Fatalf(
+				"subscription message does not match. got: %s, want: %s",
+				sub.HelloSaid.Message,
+				msg,
+			)
 		}
 
 		return errors.New("exit")
 	})
-
 	if err != nil {
 		t.Fatalf("got error: %v, want: nil", err)
 	}
@@ -122,6 +124,15 @@ func TestTransportWS_basicTest(t *testing.T) {
 
 	// wait until the subscription client connects to the server
 	time.Sleep(2 * time.Second)
+
+	stats := gql.GetWebSocketStats()
+	if stats.TotalActiveConnections != 1 {
+		t.Fatalf("got total active websocket connections: %v, want: 1", stats.TotalActiveConnections)
+	}
+
+	if stats.TotalClosedConnections != 0 {
+		t.Fatalf("got total closed websocket connections: %v, want: 0", stats.TotalClosedConnections)
+	}
 
 	// call a mutation request to send message to the subscription
 	/*
@@ -147,6 +158,15 @@ func TestTransportWS_basicTest(t *testing.T) {
 	}
 
 	<-stop
+
+	stats = gql.GetWebSocketStats()
+	if stats.TotalActiveConnections != 0 {
+		t.Fatalf("got total active websocket connections: %v, want: 0", stats.TotalActiveConnections)
+	}
+
+	if stats.TotalClosedConnections != 1 {
+		t.Fatalf("got total closed websocket connections: %v, want: 1", stats.TotalClosedConnections)
+	}
 }
 
 func TestTransportWS_exitWhenNoSubscription(t *testing.T) {
@@ -203,12 +223,15 @@ func TestTransportWS_exitWhenNoSubscription(t *testing.T) {
 		}
 
 		if sub.HelloSaid.Message != gql.String(msg) {
-			t.Fatalf("subscription message does not match. got: %s, want: %s", sub.HelloSaid.Message, msg)
+			t.Fatalf(
+				"subscription message does not match. got: %s, want: %s",
+				sub.HelloSaid.Message,
+				msg,
+			)
 		}
 
 		return nil
 	})
-
 	if err != nil {
 		t.Fatalf("got error: %v, want: nil", err)
 	}
@@ -241,12 +264,15 @@ func TestTransportWS_exitWhenNoSubscription(t *testing.T) {
 		}
 
 		if sub2.HelloSaid.Message != gql.String(msg) {
-			t.Fatalf("subscription message does not match. got: %s, want: %s", sub2.HelloSaid.Message, msg)
+			t.Fatalf(
+				"subscription message does not match. got: %s, want: %s",
+				sub2.HelloSaid.Message,
+				msg,
+			)
 		}
 
 		return nil
 	})
-
 	if err != nil {
 		t.Fatalf("got error: %v, want: nil", err)
 	}
@@ -339,7 +365,6 @@ func TestTransportWS_onDisconnected(t *testing.T) {
 		}
 		return nil
 	})
-
 	if err != nil {
 		t.Fatalf("got error: %v, want: nil", err)
 	}
@@ -364,7 +389,6 @@ func TestTransportWS_onDisconnected(t *testing.T) {
 }
 
 func testSubscription_LifeCycleEvents(t *testing.T, syncMode bool) {
-
 	server := subscription_setupServer(8082)
 	client, subscriptionClient := subscription_setupClients(8082)
 	msg := randomID()
@@ -457,24 +481,27 @@ func testSubscription_LifeCycleEvents(t *testing.T, syncMode bool) {
 		})
 
 	for i, f := range fixtures {
-		id, err := subscriptionClient.Subscribe(f.Query, f.Variables, func(data []byte, e error) error {
-			lock.Lock()
-			defer lock.Unlock()
-			if e != nil {
-				t.Fatalf("got error: %v, want: nil", e)
+		id, err := subscriptionClient.Subscribe(
+			f.Query,
+			f.Variables,
+			func(data []byte, e error) error {
+				lock.Lock()
+				defer lock.Unlock()
+				if e != nil {
+					t.Fatalf("got error: %v, want: nil", e)
+					return nil
+				}
+
+				log.Println("result", string(data))
+				e = json.Unmarshal(data, &f.Query)
+				if e != nil {
+					t.Fatalf("got error: %v, want: nil", e)
+					return nil
+				}
+
 				return nil
-			}
-
-			log.Println("result", string(data))
-			e = json.Unmarshal(data, &f.Query)
-			if e != nil {
-				t.Fatalf("got error: %v, want: nil", e)
-				return nil
-			}
-
-			return nil
-		})
-
+			},
+		)
 		if err != nil {
 			t.Fatalf("got error: %v, want: nil", err)
 		}
@@ -514,7 +541,6 @@ func testSubscription_LifeCycleEvents(t *testing.T, syncMode bool) {
 		for _, f := range fixtures {
 			if err := subscriptionClient.Unsubscribe(f.ExpectedID); err != nil {
 				panic(err)
-
 			}
 			time.Sleep(time.Second)
 		}
@@ -527,14 +553,28 @@ func testSubscription_LifeCycleEvents(t *testing.T, syncMode bool) {
 	}
 
 	if len(subscriptionResults) != len(fixtures) {
-		t.Fatalf("failed to listen OnSubscriptionComplete event. got %+v, want: %+v", len(subscriptionResults), len(fixtures))
+		t.Fatalf(
+			"failed to listen OnSubscriptionComplete event. got %+v, want: %+v",
+			len(subscriptionResults),
+			len(fixtures),
+		)
 	}
 	for i, s := range subscriptionResults {
-		if s.GetID() != fixtures[i].ExpectedID {
-			t.Fatalf("%d: subscription id not matched, got: %s, want: %s", i, s.GetPayload().Query, fixtures[i].ExpectedPayload.Query)
+		if s.GetKey() != fixtures[i].ExpectedID {
+			t.Fatalf(
+				"%d: subscription id not matched, got: %s, want: %s",
+				i,
+				s.GetKey(),
+				fixtures[i].ExpectedID,
+			)
 		}
 		if s.GetPayload().Query != fixtures[i].ExpectedPayload.Query {
-			t.Fatalf("%d: query output not matched, got: %s, want: %s", i, s.GetPayload().Query, fixtures[i].ExpectedPayload.Query)
+			t.Fatalf(
+				"%d: query output not matched, got: %s, want: %s",
+				i,
+				s.GetPayload().Query,
+				fixtures[i].ExpectedPayload.Query,
+			)
 		}
 	}
 
@@ -555,4 +595,74 @@ func TestSubscription_LifeCycleEvents(t *testing.T) {
 
 func TestSubscription_WithSyncMode(t *testing.T) {
 	testSubscription_LifeCycleEvents(t, true)
+}
+
+func TestTransportWS_ConnectionIdleTimeout(t *testing.T) {
+	server := subscription_setupServer(8081)
+	_, subscriptionClient := subscription_setupClients(8081)
+	msg := randomID()
+	go func() {
+		if err := server.ListenAndServe(); err != nil {
+			log.Println(err)
+		}
+	}()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer func() {
+		_ = server.Shutdown(ctx)
+	}()
+	defer cancel()
+
+	subscriptionClient.
+		WithWebsocketConnectionIdleTimeout(2 * time.Second).
+		OnError(func(sc *gql.SubscriptionClient, err error) error {
+			return err
+		})
+
+	/*
+		subscription {
+			helloSaid {
+				id
+				msg
+			}
+		}
+	*/
+	var sub struct {
+		HelloSaid struct {
+			ID      gql.String
+			Message gql.String `graphql:"msg" json:"msg"`
+		} `graphql:"helloSaid" json:"helloSaid"`
+	}
+
+	_, err := subscriptionClient.Subscribe(sub, nil, func(data []byte, e error) error {
+		if e != nil {
+			t.Fatalf("got error: %v, want: nil", e)
+			return nil
+		}
+
+		log.Println("result", string(data))
+		e = json.Unmarshal(data, &sub)
+		if e != nil {
+			t.Fatalf("got error: %v, want: nil", e)
+			return nil
+		}
+
+		if sub.HelloSaid.Message != gql.String(msg) {
+			t.Fatalf(
+				"subscription message does not match. got: %s, want: %s",
+				sub.HelloSaid.Message,
+				msg,
+			)
+		}
+
+		return errors.New("exit")
+	})
+	if err != nil {
+		t.Fatalf("got error: %v, want: nil", err)
+	}
+
+	if err := subscriptionClient.Run(); err == nil ||
+		!errors.Is(err, gql.ErrWebsocketConnectionIdleTimeout) {
+		t.Errorf("got error: %v, want: %s", err, gql.ErrWebsocketConnectionIdleTimeout)
+	}
 }
