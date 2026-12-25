@@ -9,6 +9,9 @@ on:
 jobs:
   test-go:
     name: Run unit and integration tests
+    permissions:
+      contents: read
+      pull-requests: write
     runs-on: ubuntu-26.04
     steps:
       - name: Checkout
